@@ -1,0 +1,39 @@
+name: Obsidian 4H Bot (Bitget V2 + Telegram)
+
+on:
+  schedule:
+    # Corre cada 15 minutos (detecta cierres 4H al instante y responde botones de Telegram)
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-obsidian-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias ligeras
+        run: pip install --no-cache-dir requests pandas openpyxl
+
+      - name: Ejecutar Obsidian 4H Bot
+        env:
+          OBSIDIAN_TELEGRAM_TOKEN: ${{ secrets.OBSIDIAN_TELEGRAM_TOKEN }}
+          OBSIDIAN_CHAT_ID: ${{ secrets.OBSIDIAN_CHAT_ID }}
+        run: python obsidian_bot.py
+
+      - name: Guardar estado y bitácora en el repositorio
+        run: |
+          git config --local user.email "obsidian-bot@users.noreply.github.com"
+          git config --local user.name "Obsidian 4H Bot"
+          git add estado_obsidian.json bitacora_obsidian.csv Bitacora_Obsidian_4H.xlsx
+          git diff --staged --quiet || git commit -m "chore(obsidian): actualizar estado y bitacora 4H"
+          git push
