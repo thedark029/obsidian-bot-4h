@@ -1281,7 +1281,7 @@ def construir_mensaje_estado(
         s_txt = _fmt_tabla(sym, h.get("don_lo_ent", 0.0))
         tabla.append(f"{ico}{_ticker_corto(sym):<4} {p_txt:>7} {l_txt:>6} / {s_txt:<6}")
 
-    lineas.append("<pre>" + "\n".join(tabla) + "</pre>")
+    lineas.extend([f"<code>{fila}</code>" for fila in tabla])
     return "\n".join(lineas)
 
 
@@ -1294,7 +1294,7 @@ def construir_resumen_mensual_texto(df_final: pd.DataFrame) -> str:
         sub = df_final[df_final["Mes"].astype(str) == mes_str]
         n, _, _, wr, _, _, pn, er = _metricas_grupo(sub)
         tabla.append(f"{mes_str:<7} {n:>3} {wr*100:>3.0f}% {pn:>+7.2f} {er:>+5.2f}R")
-    lineas.append("<pre>" + "\n".join(tabla) + "</pre>")
+    lineas.extend([f"<code>{fila}</code>" for fila in tabla])
     return "\n".join(lineas)
 
 
