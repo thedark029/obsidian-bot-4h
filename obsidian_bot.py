@@ -1141,9 +1141,23 @@ def generar_excel_bitacora(df: pd.DataFrame) -> None:
 
 
 # ==============================================================================
-# 7. TELEGRAM: ALERTAS FILTRADAS, PANEL 4H Y COMANDOS INTERACTIVOS
+# 7. TELEGRAM: ALERTAS FILTRADAS, PANEL 4H ESTRUCTURADO Y COMANDOS
 # ==============================================================================
-def enviar_mensaje_telegram(texto: str, reply_markup: dict = None) -> None:
+def _ticker_corto(symbol: str) -> str:
+    return symbol.replace("USDT", "").replace("XAUT", "XAU")
+
+
+def _fmt_tabla(symbol: str, val: float) -> str:
+    if symbol in ("XRPUSDT", "ADAUSDT", "SUIUSDT"):
+        return f"{val:.3f}"
+    if val >= 1000:
+        return f"{val:.0f}"
+    if val >= 100:
+        return f"{val:.1f}"
+    return f"{val:.2f}"
+
+
+def enviar_mensaje_telegram(texto: str, reply_markup: dict = None, parse_mode: str = "HTML") -> None:
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         print("[WARN] Credenciales Telegram no configuradas (OBSIDIAN_TELEGRAM_TOKEN / OBSIDIAN_CHAT_ID).")
         return
@@ -1153,6 +1167,8 @@ def enviar_mensaje_telegram(texto: str, reply_markup: dict = None) -> None:
         "text": texto,
         "disable_web_page_preview": True,
     }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
     if reply_markup:
         payload["reply_markup"] = json.dumps(reply_markup)
     try:
@@ -1218,54 +1234,67 @@ def construir_mensaje_estado(
         ops_mes = 0
         pnl_mes = 0.0
 
-    abiertos_by_sym = {op["symbol"]: op for op in abiertos_validos}
-    cupo_lleno = len(abiertos_validos) >= MAX_POSICIONES_SIMULTANEAS
-    ks_txt = "🛑 ACTIVO (Bloqueado)" if kill_switch_activo else f"🟢 OK (DD {dd_actual_r:.1f}R / {MAX_DD_KILL_SWITCH_R:.0f}R)"
+    ks_txt = "🛑 ACTIVO" if kill_switch_activo else f"🟢 OK ({dd_actual_r:.1f}/{MAX_DD_KILL_SWITCH_R:.0f}R)"
+    estado_global = (
+        "🛑 BLOQUEADO (Kill Switch)"
+        if kill_switch_activo
+        else (
+            f"🔒 CUPO LLENO ({len(abiertos_validos)}/{MAX_POSICIONES_SIMULTANEAS})"
+            if len(abiertos_validos) >= MAX_POSICIONES_SIMULTANEAS
+            else "⏳ ESCANEANDO 4H"
+        )
+    )
 
     lineas = [
-        f"⚡ {VERSION}",
-        f"Panel 4H ({ahora.strftime('%d/%m/%Y | %H:%M')} UTC-4)",
-        f"💰 Balance Neto: ${balance:.2f} USDT | Mes: {ops_mes} ops ({pnl_mes:+.2f}$)",
-        f"📌 Cupo Vivo: {len(abiertos_validos)}/{MAX_POSICIONES_SIMULTANEAS} | Kill Switch: {ks_txt}",
-        "",
+        f"⚡ <b>OBSIDIAN</b>  ·  {ahora.strftime('%d/%m %H:%M')} UTC-4",
+        "━━━━━━━━━━━━━━━━━━",
+        f"💰 Balance: <b>${balance:.2f}</b>  |  Mes: <b>{ops_mes} ops ({pnl_mes:+.2f}$)</b>",
+        f"📌 Cupo: <b>{len(abiertos_validos)}/{MAX_POSICIONES_SIMULTANEAS}</b>  |  🛡️ KS: <b>{ks_txt}</b>",
+        f"📡 Estado: <b>{estado_global}</b>",
     ]
 
+    if abiertos_validos:
+        lineas.append("━━━━━━━━━━━━━━━━━━")
+        lineas.append("🔥 <b>POSICIONES ABIERTAS</b>")
+        for op in abiertos_validos:
+            sym = op["symbol"]
+            ico = "🟢" if op["direccion"] == "LONG" else "🔴"
+            sp = "+" if op["pnl_vivo"] >= 0 else ""
+            lineas.append(
+                f"{ico} <b>{_ticker_corto(sym)} {op['direccion']}</b> @ <code>{formatear_precio(sym, op['entrada'])}</code>\n"
+                f"   PnL: <b>{sp}${op['pnl_vivo']:.2f} ({sp}{op['r_vivo']:.2f}R)</b>\n"
+                f"   SL: <code>{formatear_precio(sym, op['sl_duro'])}</code> | Trail: <code>{formatear_precio(sym, op['trail'])}</code>"
+            )
+
+    lineas.append("━━━━━━━━━━━━━━━━━━")
+    lineas.append("<b>VIGILANCIA 4H (L &gt; / S &lt;)</b>")
+
+    tabla = ["PAR    PRECIO   L &gt;   /  S &lt;"]
     for sym in SYMBOLS:
         h = huds.get(sym, {})
-        precio_txt = formatear_precio(sym, h.get("precio", 0.0)) if h else "N/A"
-        sesgo_ico = "🟢" if h.get("sesgo") == "ALCISTA" else "🔴"
+        if not h:
+            tabla.append(f"⚪{_ticker_corto(sym):<4} {'N/A':>7}   ---   /  ---")
+            continue
+        ico = "🟢" if h.get("sesgo") == "ALCISTA" else "🔴"
+        p_txt = _fmt_tabla(sym, h.get("precio", 0.0))
+        l_txt = _fmt_tabla(sym, h.get("don_hi_ent", 0.0))
+        s_txt = _fmt_tabla(sym, h.get("don_lo_ent", 0.0))
+        tabla.append(f"{ico}{_ticker_corto(sym):<4} {p_txt:>7} {l_txt:>6} / {s_txt:<6}")
 
-        if sym in abiertos_by_sym:
-            op = abiertos_by_sym[sym]
-            sign_p = "+" if op["pnl_vivo"] >= 0 else ""
-            estado_par = (
-                f"🛡️ {op['direccion']} ({formatear_precio(sym, op['entrada'])}) | "
-                f"PnL: {sign_p}${op['pnl_vivo']:.2f} ({sign_p}{op['r_vivo']:.2f}R) | "
-                f"SL: {formatear_precio(sym, op['sl_duro'])} | Trail: {formatear_precio(sym, op['trail'])}"
-            )
-        elif kill_switch_activo:
-            estado_par = "🛑 BLOQUEADO (Kill Switch)"
-        elif cupo_lleno:
-            estado_par = f"🔒 CUPO LLENO ({len(abiertos_validos)}/{MAX_POSICIONES_SIMULTANEAS})"
-        else:
-            estado_par = (
-                f"⏳ ESCANEANDO | L>{formatear_precio(sym, h.get('don_hi_ent', 0.0))} "
-                f"S<{formatear_precio(sym, h.get('don_lo_ent', 0.0))}"
-            )
-
-        lineas.append(f"• {sym}.P: {precio_txt} {sesgo_ico} | {estado_par}")
-
+    lineas.append("<pre>" + "\n".join(tabla) + "</pre>")
     return "\n".join(lineas)
 
 
 def construir_resumen_mensual_texto(df_final: pd.DataFrame) -> str:
     if df_final.empty:
-        return f"📅 {VERSION} — Aún no hay operaciones cerradas en la bitácora."
-    lineas = [f"📅 {VERSION} — Resumen Mensual de Cartera", ""]
+        return f"📅 <b>{VERSION}</b>\nAún no hay operaciones cerradas en la bitácora."
+    lineas = [f"📅 <b>{VERSION} · Resumen Mensual</b>", "━━━━━━━━━━━━━━━━━━"]
+    tabla = ["MES     OPS  WR    NETO    R"]
     for mes_str in sorted(df_final["Mes"].astype(str).unique().tolist()):
         sub = df_final[df_final["Mes"].astype(str) == mes_str]
-        n, g, p, wr, pb, cos, pn, er = _metricas_grupo(sub)
-        lineas.append(f"• {mes_str}: {n} ops ({g}G-{p}P | WR {wr*100:.0f}%) | Neto: {pn:+.2f}$ ({er:+.2f}R) | Costos: -${cos:.2f}")
+        n, _, _, wr, _, _, pn, er = _metricas_grupo(sub)
+        tabla.append(f"{mes_str:<7} {n:>3} {wr*100:>3.0f}% {pn:>+7.2f} {er:>+5.2f}R")
+    lineas.append("<pre>" + "\n".join(tabla) + "</pre>")
     return "\n".join(lineas)
 
 
@@ -1306,7 +1335,7 @@ def procesar_comandos_telegram(
             elif txt == "/reset_killswitch":
                 estado["kill_switch_activo"] = False
                 estado["kill_switch_motivo"] = ""
-                enviar_mensaje_telegram(f"✅ Kill Switch de {VERSION} reiniciado manualmente. El escaneo se reanudará en el próximo ciclo.")
+                enviar_mensaje_telegram(f"✅ <b>Kill Switch reiniciado</b> en {VERSION}. El escaneo se reanudará en el próximo ciclo.")
 
         elif "callback_query" in upd:
             cb = upd["callback_query"]
@@ -1333,12 +1362,12 @@ def procesar_comandos_telegram(
             elif cb_data == "estado_ks":
                 if estado["kill_switch_activo"]:
                     enviar_mensaje_telegram(
-                        f"🛑 Kill Switch ACTIVO.\nMotivo: {estado.get('kill_switch_motivo', 'Drawdown máximo')}\n"
-                        f"Envía /reset_killswitch solo tras auditar tu bitácora."
+                        f"🛑 <b>Kill Switch ACTIVO</b>\nMotivo: {estado.get('kill_switch_motivo', 'Drawdown máximo')}\n"
+                        f"Envía <code>/reset_killswitch</code> solo tras auditar tu bitácora."
                     )
                 else:
                     enviar_mensaje_telegram(
-                        f"🛡️ Kill Switch en verde.\nDD actual: {dd_actual_r:.2f}R / Tope: {MAX_DD_KILL_SWITCH_R:.0f}R."
+                        f"🛡️ <b>Kill Switch en verde</b>\nDD actual: <b>{dd_actual_r:.2f}R</b> / Tope: <b>{MAX_DD_KILL_SWITCH_R:.0f}R</b>."
                     )
 
     return hubo_cambios
@@ -1396,7 +1425,7 @@ def main() -> None:
     # Activación automática (latch) del Kill Switch si DD >= 18R
     if not ks_previo and dd_actual_r >= MAX_DD_KILL_SWITCH_R:
         estado["kill_switch_activo"] = True
-        estado["kill_switch_motivo"] = f"Drawdown alcanzado: {dd_actual_r:.2f}R (>= {MAX_DD_KILL_SWITCH_R:.0f}R)"
+        estado["kill_switch_motivo"] = f"Drawdown alcanzado: {dd_actual_r:.2f}R (tope {MAX_DD_KILL_SWITCH_R:.0f}R)"
         enviar_mensaje_telegram(
             f"🛑 KILL SWITCH DISPARADO EN {VERSION}\n"
             f"Motivo: {estado['kill_switch_motivo']}\n"
@@ -1421,20 +1450,21 @@ def main() -> None:
         sym = ev["symbol"]
         if ev["tipo"] == "ENTRY":
             msg = (
-                f"⚡ {VERSION}\n"
-                f"Par: {sym}.P (4H)\n"
-                f"Evento: {ev['evento_txt']}\n"
-                f"Entrada: {formatear_precio(sym, ev['entrada'])} | Riesgo: ${RIESGO_USD:.2f} (1R)\n"
-                f"Fecha/Hora: {dt_ev.strftime('%d/%m/%Y | %H:%M')} (UTC-4)"
+                f"⚡ <b>OBSIDIAN · NUEVA ENTRADA (4H)</b>\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"📌 Par: <b>{sym}.P</b>\n"
+                f"📍 {ev['evento_txt']}\n"
+                f"🎯 Entrada: <code>{formatear_precio(sym, ev['entrada'])}</code> | Riesgo: <b>${RIESGO_USD:.2f}</b>\n"
+                f"🕒 {dt_ev.strftime('%d/%m/%Y · %H:%M')} UTC-4"
             )
         else:
             msg = (
-                f"⚡ {VERSION}\n"
-                f"Par: {sym}.P (4H)\n"
-                f"Evento: {ev['evento_txt']}\n"
-                f"Entrada: {formatear_precio(sym, ev['entrada'])} | Salida: {formatear_precio(sym, ev['salida'])}\n"
-                f"PnL Neto: {ev['pnl_neto']:+.2f} USD ({ev['r_mult']:+.2f}R) | Costo: {ev['costo_r']:.3f}R\n"
-                f"Duración: {ev['dur_h']:.1f}h | Fecha/Hora: {dt_ev.strftime('%d/%m/%Y | %H:%M')} (UTC-4)"
+                f"⚡ <b>OBSIDIAN · CIERRE DE OPERACIÓN (4H)</b>\n"
+                f"━━━━━━━━━━━━━━━━━━\n"
+                f"📌 Par: <b>{sym}.P</b>  ·  {ev['evento_txt']}\n"
+                f"🎯 Ent: <code>{formatear_precio(sym, ev['entrada'])}</code> → Sal: <code>{formatear_precio(sym, ev['salida'])}</code>\n"
+                f"💵 PnL Neto: <b>{ev['pnl_neto']:+.2f} USD ({ev['r_mult']:+.2f}R)</b> | Costo: <code>{ev['costo_r']:.3f}R</code>\n"
+                f"⏱ Duración: {ev['dur_h']:.1f}h  ·  {dt_ev.strftime('%d/%m/%Y · %H:%M')} UTC-4"
             )
         enviar_mensaje_telegram(msg)
         max_ts_enviado = max(max_ts_enviado, int(ev["ts_evento"]))
