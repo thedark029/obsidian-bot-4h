@@ -1,11 +1,11 @@
 {
   "version": "OBSIDIAN 4H V1.1",
   "motor": "obsidian_4h_v11",
-  "ultimo_ts_evento": 1797912000000,
+  "ultimo_ts_evento": 1797984000000,
   "ultimo_update_id": 119020993,
   "kill_switch_activo": false,
   "kill_switch_motivo": "",
   "fallos_feed_consecutivos": 0,
-  "ultima_hora_reporte": "2026-12-22_16",
-  "ultimo_cierre_diario": "2026-12-21"
+  "ultima_hora_reporte": "2026-12-22_20",
+  "ultimo_cierre_diario": "2026-12-22"
 }
